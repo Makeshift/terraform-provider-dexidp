@@ -55,7 +55,7 @@ signs:
       # need to pass the batch flag to indicate its not interactive.
       - "--batch"
       - "--local-user"
-      - "19C6FE48CFD21E0DAF1DD73546799BD3EFAA2305"
+      - "{{ .Env.GPG_FINGERPRINT }}" # set by the release workflow's GPG import step
       - "--output"
       - "${signature}"
       - "--detach-sign"
