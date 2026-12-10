@@ -53,3 +53,38 @@ jobs:
           GPG_FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
           # GitHub sets this automatically
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Rebuilds the static provider registry served from the gh-pages branch.
+  publish-registry:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: release-provider
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Checkout gh-pages
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: gh-pages
+          path: gh-pages
+
+      - name: Build registry
+        run: .github/scripts/build-registry.sh gh-pages .github/release-signing-key.asc
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push gh-pages
+        working-directory: gh-pages
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -m "Registry for ${GITHUB_REF_NAME}"
+          git push
