@@ -104,7 +104,11 @@ func (r *dexClientResoure) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
 				PlanModifiers: []planmodifier.Bool{
-					boolplanmodifier.RequiresReplace(),
+					boolplanmodifier.RequiresReplaceIf(
+						publicRequiresReplace,
+						"Changing whether a client is public requires replacing it.",
+						"Changing whether a client is public requires replacing it.",
+					),
 				},
 			},
 			"name": schema.StringAttribute{
@@ -336,6 +340,13 @@ func (r *dexClientResoure) Delete(ctx context.Context, req resource.DeleteReques
 		)
 		return
 	}
+}
+
+// publicRequiresReplace replaces a client only when its public flag really changes. State written by
+// releases that did not record the flag holds null for a client Dex stores as confidential, so null
+// to false is not a change.
+func publicRequiresReplace(_ context.Context, req planmodifier.BoolRequest, resp *boolplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !req.StateValue.IsNull() || req.PlanValue.ValueBool()
 }
 
 // ImportState imports an existing client into terraform state
