@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -56,7 +57,9 @@ type dexClientModel struct {
 	LogoURL      types.String `tfsdk:"logo_url"`
 	RedirectURIs types.List   `tfsdk:"redirect_uris"`
 	TrustedPeers types.List   `tfsdk:"trusted_peers"`
-	LastUpdated  types.String `tfsdk:"last_updated"`
+	// AllowedConnectors is null when the client may use every connector.
+	AllowedConnectors types.List   `tfsdk:"allowed_connectors"`
+	LastUpdated       types.String `tfsdk:"last_updated"`
 }
 
 // Configure adds the provider configured client to the resource.
@@ -131,6 +134,20 @@ func (r *dexClientResoure) Schema(_ context.Context, _ resource.SchemaRequest, r
 				ElementType: types.StringType,
 				Optional:    true,
 			},
+			"allowed_connectors": schema.ListAttribute{
+				Description: "The IDs of the connectors this client may log in with. Omit it to allow every connector. " +
+					"Requires Dex v2.46 or later; older servers ignore it. Dex cannot clear the list in place, " +
+					"so removing it replaces the client.",
+				ElementType: types.StringType,
+				Optional:    true,
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.RequiresReplaceIf(
+						allowedConnectorsRequiresReplace,
+						"Removing allowed_connectors requires replacing the client.",
+						"Removing allowed_connectors requires replacing the client.",
+					),
+				},
+			},
 		},
 	}
 }
@@ -143,6 +160,14 @@ func (r *dexClientResoure) ValidateConfig(ctx context.Context, req resource.Vali
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	if !config.AllowedConnectors.IsNull() && !config.AllowedConnectors.IsUnknown() && len(config.AllowedConnectors.Elements()) == 0 {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("allowed_connectors"),
+			"Empty Allowed Connectors",
+			"allowed_connectors must list at least one connector; omit it to allow every connector.",
+		)
 	}
 
 	if config.Public.IsUnknown() {
@@ -186,12 +211,13 @@ func (r *dexClientResoure) Create(ctx context.Context, req resource.CreateReques
 	trustedPeers := utils.ListStringValuesToSlice(plan.TrustedPeers)
 
 	client := &api.Client{
-		Id:           plan.ClientID.ValueString(),
-		Name:         plan.Name.ValueString(),
-		Public:       plan.Public.ValueBool(),
-		RedirectUris: redirectURIs,
-		TrustedPeers: trustedPeers,
-		LogoUrl:      plan.LogoURL.ValueString(),
+		Id:                plan.ClientID.ValueString(),
+		Name:              plan.Name.ValueString(),
+		Public:            plan.Public.ValueBool(),
+		RedirectUris:      redirectURIs,
+		TrustedPeers:      trustedPeers,
+		LogoUrl:           plan.LogoURL.ValueString(),
+		AllowedConnectors: utils.ListStringValuesToSlice(plan.AllowedConnectors),
 	}
 	if !plan.Public.ValueBool() {
 		client.Secret = plan.Secret.ValueString()
@@ -272,6 +298,11 @@ func (r *dexClientResoure) Read(ctx context.Context, req resource.ReadRequest, r
 	trustedPeers, _ := types.ListValueFrom(ctx, types.StringType, c.TrustedPeers)
 	state.RedirectURIs = redirectURIs
 	state.TrustedPeers = trustedPeers
+	if len(c.AllowedConnectors) == 0 {
+		state.AllowedConnectors = types.ListNull(types.StringType)
+	} else {
+		state.AllowedConnectors, _ = types.ListValueFrom(ctx, types.StringType, c.AllowedConnectors)
+	}
 
 	diags = resp.State.Set(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -293,11 +324,12 @@ func (r *dexClientResoure) Update(ctx context.Context, req resource.UpdateReques
 	trustedPeers := utils.ListStringValuesToSlice(plan.TrustedPeers)
 
 	updateClientReq := api.UpdateClientReq{
-		Id:           plan.ClientID.ValueString(),
-		Name:         plan.Name.ValueString(),
-		RedirectUris: redirectURIs,
-		TrustedPeers: trustedPeers,
-		LogoUrl:      plan.LogoURL.ValueString(),
+		Id:                plan.ClientID.ValueString(),
+		Name:              plan.Name.ValueString(),
+		RedirectUris:      redirectURIs,
+		TrustedPeers:      trustedPeers,
+		LogoUrl:           plan.LogoURL.ValueString(),
+		AllowedConnectors: utils.ListStringValuesToSlice(plan.AllowedConnectors),
 	}
 
 	_, err := r.client.UpdateClient(ctx, &updateClientReq)
@@ -347,6 +379,12 @@ func (r *dexClientResoure) Delete(ctx context.Context, req resource.DeleteReques
 // to false is not a change.
 func publicRequiresReplace(_ context.Context, req planmodifier.BoolRequest, resp *boolplanmodifier.RequiresReplaceIfFuncResponse) {
 	resp.RequiresReplace = !req.StateValue.IsNull() || req.PlanValue.ValueBool()
+}
+
+// allowedConnectorsRequiresReplace replaces a client only when its connector restriction is removed. Dex's
+// UpdateClient treats an empty list as "leave unchanged", so an in-place update could never lift it.
+func allowedConnectorsRequiresReplace(_ context.Context, req planmodifier.ListRequest, resp *listplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = len(req.StateValue.Elements()) > 0 && len(req.PlanValue.Elements()) == 0 && !req.PlanValue.IsUnknown()
 }
 
 // ImportState imports an existing client into terraform state

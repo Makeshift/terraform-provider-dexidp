@@ -3,7 +3,7 @@ module github.com/marcofranssen/terraform-provider-dexidp
 go 1.26.0
 
 require (
-	github.com/dexidp/dex/api/v2 v2.4.0
+	github.com/dexidp/dex/api/v2 v2.4.1-0.20261021142137-75eb19238e10
 	github.com/hashicorp/terraform-plugin-docs v0.25.0
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
 	github.com/hashicorp/terraform-plugin-go v0.31.0

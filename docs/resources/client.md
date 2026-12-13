@@ -34,6 +34,7 @@ resource "dexidp_client" "my_oidc_client" {
 
 ### Optional
 
+- `allowed_connectors` (List of String) The IDs of the connectors this client may log in with. Omit it to allow every connector. Requires Dex v2.46 or later; older servers ignore it. Dex cannot clear the list in place, so removing it replaces the client.
 - `logo_url` (String) The url to the logo of your Dex oauth2 client.
 - `public` (Boolean) Whether this is a public client.
 - `secret` (String, Sensitive) The secret of your Dex OAuth2 client. Public clients do not use a secret.
