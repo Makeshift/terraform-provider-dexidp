@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
 const (
@@ -93,6 +94,87 @@ resource "dexidp_client" "test_public_client" {
 					resource.TestCheckResourceAttr(testPublicResourceName, "redirect_uris.#", "1"),
 					resource.TestCheckResourceAttr(testPublicResourceName, "redirect_uris.0", "http://localhost:9876/callback"),
 				),
+			},
+		},
+	})
+}
+
+func TestClientAllowedConnectors(t *testing.T) {
+	const name = "dexidp_client.test_restricted_client"
+	config := func(allowed string) string {
+		return GetProviderConfig() + `
+resource "dexidp_client" "test_restricted_client" {
+	client_id     = "test-restricted-client"
+	name          = "My Restricted Test Client"
+	secret        = "Secret"
+	redirect_uris = ["http://localhost:9876/callback"]
+	` + allowed + `
+}
+`
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      config(`allowed_connectors = []`),
+				ExpectError: regexp.MustCompile("Empty Allowed Connectors"),
+			},
+			{
+				Config: config(""),
+				Check:  resource.TestCheckNoResourceAttr(name, "allowed_connectors"),
+			},
+			{
+				Config: config(`allowed_connectors = ["local"]`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "allowed_connectors.#", "1"),
+					resource.TestCheckResourceAttr(name, "allowed_connectors.0", "local"),
+				),
+			},
+			{
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"last_updated"},
+			},
+			{
+				Config: config(""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.TestCheckNoResourceAttr(name, "allowed_connectors"),
+			},
+		},
+	})
+}
+
+// TestClientUpgradeFromPreviousRelease checks that state written before allowed_connectors existed plans no change.
+func TestClientUpgradeFromPreviousRelease(t *testing.T) {
+	config := GetProviderConfig() + `
+resource "dexidp_client" "test_upgraded_client" {
+	client_id     = "test-upgraded-client"
+	name          = "My Upgraded Test Client"
+	secret        = "Secret"
+	redirect_uris = ["http://localhost:9876/callback"]
+	trusted_peers = ["test-client"]
+}
+`
+	resource.Test(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"dexidp": {Source: "makeshift.github.io/makeshift/dexidp", VersionConstraint: "0.8.2"},
+				},
+				Config: config,
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Config:                   config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
 			},
 		},
 	})
