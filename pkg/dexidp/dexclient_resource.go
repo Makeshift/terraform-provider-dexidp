@@ -294,10 +294,14 @@ func (r *dexClientResoure) Read(ctx context.Context, req resource.ReadRequest, r
 	} else {
 		state.Secret = types.StringValue(c.Secret)
 	}
-	redirectURIs, _ := types.ListValueFrom(ctx, types.StringType, c.RedirectUris)
-	trustedPeers, _ := types.ListValueFrom(ctx, types.StringType, c.TrustedPeers)
-	state.RedirectURIs = redirectURIs
-	state.TrustedPeers = trustedPeers
+	// Dex returns an empty list as nil, which ListValueFrom reads as null. redirect_uris is required, so
+	// its config is never null; trusted_peers is optional, so it stays null only where state had it null.
+	state.RedirectURIs, _ = types.ListValueFrom(ctx, types.StringType, append([]string{}, c.RedirectUris...))
+	if len(c.TrustedPeers) == 0 && state.TrustedPeers.IsNull() {
+		state.TrustedPeers = types.ListNull(types.StringType)
+	} else {
+		state.TrustedPeers, _ = types.ListValueFrom(ctx, types.StringType, append([]string{}, c.TrustedPeers...))
+	}
 	if len(c.AllowedConnectors) == 0 {
 		state.AllowedConnectors = types.ListNull(types.StringType)
 	} else {
