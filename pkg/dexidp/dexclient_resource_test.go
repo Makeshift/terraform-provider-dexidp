@@ -180,6 +180,44 @@ resource "dexidp_client" "test_upgraded_client" {
 	})
 }
 
+// The test framework plans after each step and fails on a non-empty plan, so a refresh that reads an
+// empty list back as null fails it.
+func TestClientEmptyLists(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: GetProviderConfig() + `
+resource "dexidp_client" "test_client" {
+	client_id     = "test-client-empty-lists"
+	name          = "My Test Client"
+	secret        = "Secret"
+	redirect_uris = []
+	trusted_peers = []
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(testResourceName, "redirect_uris.#", "0"),
+					resource.TestCheckResourceAttr(testResourceName, "trusted_peers.#", "0"),
+				),
+			},
+			{
+				Config: GetProviderConfig() + `
+resource "dexidp_client" "test_client" {
+	client_id     = "test-client-empty-lists"
+	name          = "My Test Client"
+	secret        = "Secret"
+	redirect_uris = []
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(testResourceName, "trusted_peers"),
+				),
+			},
+		},
+	})
+}
+
 func TestClientSecretValidation(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
